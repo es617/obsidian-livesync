@@ -87,6 +87,20 @@ export async function runCommand(options: CLIOptions, context: CLICommandContext
     const { standardIo } = core.services.context;
     const vaultPath = context.vaultPath || databasePath;
 
+    // The host suspends the sync automation flags in memory at startup
+    // (suspendAllSync), and updateSettings(..., true) persists the whole
+    // settings object — suspension included. Before committing an intentional
+    // settings change, re-apply the pre-suspend flags so the suspension does
+    // not leak into the durable settings file. `setup` is the exception: it
+    // replaces the settings wholesale (including the sync flags) and commits
+    // directly.
+    const commitModifiedSettings = async () => {
+        if (context.originalSyncSettings) {
+            await core.services.setting.applyPartial(context.originalSyncSettings, true);
+        }
+        await context.commitSettings?.();
+    };
+
     await core.services.control.activated;
     if (options.command === "daemon") {
         const log = (msg: unknown) => writeStderrLine(standardIo, `[Daemon] ${String(msg)}`);
@@ -351,6 +365,7 @@ export async function runCommand(options: CLIOptions, context: CLICommandContext
 
         writeStdoutLine(standardIo, `[Command] setup -> ${settingsPath}`);
         await core.services.setting.applyExternalSettings(nextSettings, true);
+        await context.commitSettings?.();
         await core.services.control.applySettings();
         return true;
     }
@@ -586,6 +601,7 @@ export async function runCommand(options: CLIOptions, context: CLICommandContext
             }
             return currentSettings;
         }, true);
+        await commitModifiedSettings();
 
         if (activated) {
             await core.services.control.applySettings();
@@ -631,6 +647,7 @@ export async function runCommand(options: CLIOptions, context: CLICommandContext
 
             return currentSettings;
         }, true);
+        await commitModifiedSettings();
 
         if (switchedActive) {
             await core.services.control.applySettings();
@@ -716,6 +733,7 @@ export async function runCommand(options: CLIOptions, context: CLICommandContext
             standardIo.writeStderr(`[Info] Remote configuration not found: ${id}\n`);
             return false;
         }
+        await commitModifiedSettings();
 
         if (switchedActive) {
             await core.services.control.applySettings();
@@ -747,6 +765,7 @@ export async function runCommand(options: CLIOptions, context: CLICommandContext
             standardIo.writeStderr(`[Info] Failed to activate remote configuration: ${id}\n`);
             return false;
         }
+        await commitModifiedSettings();
 
         await core.services.control.applySettings();
         writeStderrLine(standardIo, `[Command] remote-activate ${id}`);

@@ -506,7 +506,14 @@ export async function main(
     // Save the settings file before any lifecycle events can mutate and persist them.
     // suspendAllSync and other lifecycle hooks clobber sync settings in memory, and
     // various code paths persist the clobbered state to disk. We restore on shutdown.
-    const settingsBackup = await fs.readFile(settingsPath, "utf-8").catch(() => null!);
+    let settingsBackup = await fs.readFile(settingsPath, "utf-8").catch(() => null!);
+
+    // Commands whose purpose is to change the settings file (setup, remote-add, ...)
+    // call this after persisting, so the exit-time restore keeps their result
+    // instead of reverting it to the startup snapshot.
+    const commitSettings = async () => {
+        settingsBackup = await fs.readFile(settingsPath, "utf-8").catch(() => settingsBackup);
+    };
 
     // Restore settings file on any exit to undo lifecycle mutations.
     // Write to a temp path first so a crash mid-write doesn't leave a truncated file.
@@ -575,6 +582,7 @@ export async function main(
             p2pReplicator,
             settingsPath,
             originalSyncSettings,
+            commitSettings,
         });
         if (!result) {
             writeStderrLine(standardIo, `[Error] Command '${options.command}' failed`);

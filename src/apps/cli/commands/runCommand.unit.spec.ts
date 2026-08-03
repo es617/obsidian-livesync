@@ -435,6 +435,68 @@ describe("runCommand abnormal cases", () => {
         expect(stdout).toHaveBeenCalled();
     });
 
+    it("remote-add commits the persisted settings so the exit-time restore keeps them", async () => {
+        const core = createCoreMock();
+        const commitSettings = vi.fn().mockResolvedValue(undefined);
+        const originalSyncSettings = {
+            liveSync: true,
+            syncOnStart: true,
+            periodicReplication: false,
+            syncOnSave: false,
+            syncOnEditorSave: false,
+            syncOnFileOpen: false,
+            syncAfterMerge: false,
+        };
+
+        const result = await runCommand(makeOptions("remote-add", ["my-remote", "sls+https://example.com/db"]), {
+            ...context,
+            core,
+            commitSettings,
+            originalSyncSettings,
+        });
+
+        expect(result).toBe(true);
+        // The startup suspension of sync flags must be undone before committing,
+        // so it does not become part of the durable settings.
+        expect(core.services.setting.applyPartial).toHaveBeenCalledWith(originalSyncSettings, true);
+        expect(commitSettings).toHaveBeenCalledTimes(1);
+    });
+
+    it("remote-set with an unknown id fails without committing settings", async () => {
+        const core = createCoreMock();
+        const commitSettings = vi.fn().mockResolvedValue(undefined);
+
+        const result = await runCommand(makeOptions("remote-set", ["does-not-exist", "sls+https://example.com/db"]), {
+            ...context,
+            core,
+            commitSettings,
+        });
+
+        expect(result).toBe(false);
+        expect(commitSettings).not.toHaveBeenCalled();
+    });
+
+    it("mark-resolved with remote-id does not commit its temporary activation", async () => {
+        const core = createCoreMock();
+        const commitSettings = vi.fn().mockResolvedValue(undefined);
+        const settings = core.services.setting.currentSettings();
+        settings.remoteConfigurations.r1 = {
+            id: "r1",
+            name: "R1",
+            uri: "sls+https://example.com/db1",
+            isEncrypted: false,
+        };
+
+        const result = await runCommand(makeOptions("mark-resolved", ["r1"]), {
+            ...context,
+            core,
+            commitSettings,
+        });
+
+        expect(result).toBe(true);
+        expect(commitSettings).not.toHaveBeenCalled();
+    });
+
     it("remote-activate switches active remote and applies settings", async () => {
         const core = createCoreMock();
         const settings = core.services.setting.currentSettings();
